@@ -52,11 +52,12 @@ const WINDOW_SIZE = Object.freeze({ width: 460, height: 680 });
 
 // 用户期望的逻辑尺寸（DIP）。跨不同缩放的显示器时用它把窗口尺寸拉回来。
 let desiredSize = { ...WINDOW_SIZE };
-// 当前所在显示器的缩放比例，用于识别「尺寸变化是 DPI 引起的」还是「用户手动拖拽的」
-let currentScaleFactor = null;
-// 我们自己调用 setSize 时置位，避免把自己触发的变化误当成用户调整
-let applyingGeometry = false;
-let geometryTimer = null;
+// 上次完成校正时所在显示器的缩放比例，用于识别用户手动拖到另一块屏
+let lastScaleFactor = null;
+// 程序化移动/校正期间的锁定截止时间，期间产生的 resize 事件一律忽略
+let geometryLockUntil = 0;
+let settleTimer = null;
+let settleDeadline = 0;
 
 /* ------------------------------------------------------------------ */
 /* 自定义图片协议 clipimg://local/<hash>.png                            */
@@ -163,12 +164,20 @@ function bootstrap() {
   nativeTheme.on('updated', syncTheme);
 
   // 插拔显示器、修改系统缩放比例后重新校正窗口尺寸与位置
+  // 缩放比例被修改：原地校正尺寸并夹回可视区域，不改变用户放置的位置
+  const onMetricsChanged = () => {
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible()) return;
+    clampToDisplay();
+    settleGeometry();
+  };
+  // 插拔显示器后布局变化，重新按鼠标所在屏幕定位
   const onDisplaysChanged = () => {
     if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
     if (!mainWindow.isVisible()) return;
     positionWindow();
   };
-  screen.on('display-metrics-changed', onDisplaysChanged);
+  screen.on('display-metrics-changed', onMetricsChanged);
   screen.on('display-added', onDisplaysChanged);
   screen.on('display-removed', onDisplaysChanged);
 
@@ -319,32 +328,75 @@ function createWindow() {
   if (!isMac) mainWindow.setMenuBarVisibility(false);
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
-  // 以创建窗口时所在的显示器为基准，之后靠比例变化判断是否跨屏
-  try {
-    currentScaleFactor = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).scaleFactor;
-  } catch {
-    currentScaleFactor = null;
+  // 仅自检模式：暴露几何相关的钩子，用于在真实多显示器上验证跨屏行为
+  if (E2E) {
+    global.__clipshelfGeometry = {
+      displays: () =>
+        screen.getAllDisplays().map((display) => ({
+          id: display.id,
+          scaleFactor: display.scaleFactor,
+          bounds: display.bounds,
+          workArea: display.workArea,
+          label: display.label
+        })),
+      moveTo: (x, y) => {
+        mainWindow.setPosition(Math.round(x), Math.round(y));
+        settleGeometry();
+      },
+      state: () => ({
+        size: mainWindow.getSize(),
+        position: mainWindow.getPosition(),
+        desired: { ...desiredSize },
+        lastScaleFactor
+      }),
+      reset: () => {
+        desiredSize = { ...WINDOW_SIZE };
+        settleGeometry();
+      }
+    };
   }
 
-  // 跨屏（或系统缩放改变）导致的尺寸变化：恢复逻辑尺寸，而不是当成用户调整
+  // 窗口创建时所在显示器的缩放比例作为基准
+  try {
+    lastScaleFactor = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).scaleFactor;
+  } catch {
+    lastScaleFactor = null;
+  }
+
   mainWindow.on('resize', () => {
     if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
-    if (applyingGeometry) return;
+    // 程序化移动/校正期间产生的 resize 一律忽略，由 settleGeometry 收敛
+    if (Date.now() < geometryLockUntil) return;
 
-    if (syncScaleFactor()) {
-      applyDesiredSize();
+    const [width, height] = mainWindow.getSize();
+    const display = displayForWindow();
+
+    // 用户把窗口拖到不同缩放的显示器上：恢复逻辑尺寸，不记成用户调整
+    if (display && lastScaleFactor !== null && display.scaleFactor !== lastScaleFactor) {
+      settleGeometry();
       return;
     }
 
-    const size = mainWindow.getSize();
-    // 缩放取整产生的 1~2 DIP 误差：纠正回目标尺寸，但不记成用户调整
-    if (sameSize({ width: size[0], height: size[1] }, desiredSize)) {
-      applyDesiredSize();
+    // 缩放相关的尺寸变化（含系统把 DIP 当物理像素应用的整倍数情况）：纠正，不记录
+    if (isScaleArtifact(width, height)) {
+      restoreDesiredSize();
+      return;
+    }
+
+    // 缩放取整等小幅偏差：纠正回去，也不算用户调整。
+    // 只有明显的人为拖拽（超过 USER_RESIZE_EPS）才会改写目标尺寸，
+    // 避免一次 DPI 换屏把窗口「缩水」的状态永久记住。
+    const deviation = Math.max(
+      Math.abs(width - desiredSize.width),
+      Math.abs(height - desiredSize.height)
+    );
+    if (deviation <= USER_RESIZE_EPS) {
+      if (deviation > 2) restoreDesiredSize();
       return;
     }
 
     // 同屏内用户手动调整尺寸：记住它，换屏时按这个逻辑尺寸恢复
-    desiredSize = { width: size[0], height: size[1] };
+    desiredSize = { width, height };
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -404,20 +456,33 @@ function positionWindow() {
   try {
     const cursor = screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(cursor);
-
-    syncScaleFactor(display);
-
     const area = display.workArea;
-    const width = desiredSize.width;
-    const height = desiredSize.height;
+    const { width, height } = desiredSize;
     const x = Math.round(area.x + (area.width - width) / 2);
     const y = Math.round(area.y + Math.max(24, (area.height - height) * 0.2));
 
-    // 先移动到目标显示器（DPI 变化随移动生效），再按 DIP 校正尺寸
+    // 先移动到目标显示器（DPI 变化随移动生效），随后由 settleGeometry 收敛尺寸
     mainWindow.setPosition(x, y);
-    applyDesiredSize();
+    settleGeometry();
   } catch {
     /* 定位失败时保留当前位置 */
+  }
+}
+
+/** 把窗口拉回当前显示器的可视区域，避免改缩放后跑到屏幕外 */
+function clampToDisplay() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    const display = displayForWindow() || screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const area = display.workArea;
+    const [x, y] = mainWindow.getPosition();
+    const maxX = area.x + Math.max(0, area.width - desiredSize.width);
+    const maxY = area.y + Math.max(0, area.height - desiredSize.height);
+    const nextX = Math.min(Math.max(x, area.x), maxX);
+    const nextY = Math.min(Math.max(y, area.y), maxY);
+    if (nextX !== x || nextY !== y) mainWindow.setPosition(nextX, nextY);
+  } catch {
+    /* 忽略 */
   }
 }
 
@@ -431,63 +496,102 @@ function displayForWindow() {
   }
 }
 
-/** 记录当前缩放比例；返回 true 表示比例发生了变化 */
-function syncScaleFactor(display) {
-  const target = display || displayForWindow();
-  if (!target) return false;
-  if (currentScaleFactor === null) {
-    currentScaleFactor = target.scaleFactor;
-    return false;
-  }
-  if (target.scaleFactor === currentScaleFactor) return false;
-  currentScaleFactor = target.scaleFactor;
-  return true;
-}
-
 /**
  * 把窗口尺寸恢复成期望的逻辑尺寸。
  *
  * Windows 跨不同缩放比例的显示器时保留物理像素尺寸，导致 DIP 尺寸变化
  * （例如 100% 屏上的 460px 到 150% 屏变成 307px），这里按 DIP 重新设置。
  */
-function applyDesiredSize() {
+function restoreDesiredSize() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
 
-  applyingGeometry = true;
-  // 缩放屏上 setSize 可能被物理像素取整，调用两次才稳定（460 → 462 → 460）
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const [width, height] = mainWindow.getSize();
-    if (width === desiredSize.width && height === desiredSize.height) break;
-    mainWindow.setSize(desiredSize.width, desiredSize.height, false);
+  const [width, height] = mainWindow.getSize();
+  // 偏差在取整误差范围内就不要动：缩放屏上反复 setSize 会累积成明显的漂移
+  if (Math.abs(width - desiredSize.width) <= 2 && Math.abs(height - desiredSize.height) <= 2) {
+    return;
   }
 
-  // setSize 在跨 DPI 时可能异步再触发一次 resize，留一小段窗口期忽略它
-  if (geometryTimer) clearTimeout(geometryTimer);
-  geometryTimer = setTimeout(() => {
-    applyingGeometry = false;
-    geometryTimer = null;
-  }, 150);
+  // 每次只调用一次 setSize：紧循环连调会被物理像素取整反复放大（460 → 462 → 466），
+  // 由 settleGeometry 按时间间隔多次尝试来收敛。
+  mainWindow.setSize(desiredSize.width, desiredSize.height, false);
 }
 
-/** 缩放取整会带来 1~2 DIP 的误差，不算用户手动调整 */
-function sameSize(a, b) {
-  return Math.abs(a.width - b.width) <= 2 && Math.abs(a.height - b.height) <= 2;
+/** 常见的缩放比例，用于识别「尺寸被按比例放大/缩小」这种非用户意图的变化 */
+const SCALE_RATIOS = [0.25, 0.5, 0.75, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3];
+
+// 小于这个幅度的尺寸变化不算用户有意调整（缩放取整、系统微调）
+const USER_RESIZE_EPS = 8;
+
+/**
+ * 判断一次尺寸变化是否是缩放相关的（系统把 DIP 当成物理像素应用等）。
+ *
+ * 只认「宽高按同一比例变化，且比例正好是常见缩放倍数」的情况；
+ * 用户手动拖拽几乎不可能刚好落在这些比例上。
+ */
+function isScaleArtifact(width, height) {
+  if (!desiredSize.width || !desiredSize.height) return false;
+  const rx = width / desiredSize.width;
+  const ry = height / desiredSize.height;
+  if (Math.abs(rx - ry) > 0.02) return false;
+  if (Math.abs(rx - 1) <= 0.02) return false;
+  return SCALE_RATIOS.some((ratio) => Math.abs(rx - ratio) <= 0.02);
 }
 
+/**
+ * 收敛窗口几何。
+ *
+ * 跨屏移动与 DPI 切换在 Windows 上是异步生效的：setPosition 之后可能过几十毫秒
+ * 才真正换 DPI，并触发一次「DIP 尺寸变小」的 resize。若允许这次 resize 走
+ * 「用户手动调整」的分支，desiredSize 就会被改写成缩小后的尺寸。
+ * 因此这里在锁定窗口期内反复把尺寸拉回目标值，结束后才记录当前缩放比例。
+ */
+function settleGeometry(duration = 400) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+
+  const start = Date.now();
+  geometryLockUntil = start + duration;
+  settleDeadline = geometryLockUntil;
+
+  restoreDesiredSize();
+  if (settleTimer) clearTimeout(settleTimer);
+
+  const tick = () => {
+    settleTimer = null;
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+
+    restoreDesiredSize();
+
+    if (Date.now() < settleDeadline - 60) {
+      settleTimer = setTimeout(tick, 60);
+      return;
+    }
+
+    const display = displayForWindow();
+    if (display) lastScaleFactor = display.scaleFactor;
+
+    if (process.env.CLIPSHELF_GEOMETRY_LOG === '1') {
+      console.log(
+        '[geometry]',
+        JSON.stringify({
+          scaleFactor: display ? display.scaleFactor : null,
+          workArea: display ? display.workArea : null,
+          size: mainWindow.getSize(),
+          desired: desiredSize
+        })
+      );
+    }
+  };
+
+  settleTimer = setTimeout(tick, 60);
+}
 function showWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   positionWindow();
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
-
-  // 隐藏状态下定位时 Windows 可能延迟应用 DPI 变化，显示后再校正一次
-  setTimeout(() => {
-    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
-    if (!mainWindow.isVisible()) return;
-    syncScaleFactor();
-    applyDesiredSize();
-  }, 60);
+  // 隐藏状态下定位时 Windows 会延迟应用 DPI 变化，显示后再走一轮收敛
+  settleGeometry();
 }
 
 function hideWindow() {

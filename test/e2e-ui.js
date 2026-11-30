@@ -12,6 +12,14 @@ const assert = require('node:assert/strict');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** 缩放屏上会有 1~2 DIP 的物理像素取整误差 */
+function assertSizeClose(actual, expected, message) {
+  assert.ok(
+    Math.abs(actual[0] - expected[0]) <= 2 && Math.abs(actual[1] - expected[1]) <= 2,
+    `${message}：期望 ${expected.join('x')}（±2），实际 ${actual.join('x')}`
+  );
+}
+
 async function waitFor(fn, timeout = 4000, interval = 100) {
   const deadline = Date.now() + timeout;
   let lastError;
@@ -181,19 +189,28 @@ async function run(ctx) {
   });
 
   await check('窗口逻辑尺寸固定为 460×680，多次显隐不漂移', async () => {
-    // 配合 --force-device-scale-factor 可在不同缩放比例下验证
+    // 跨屏 DPI 的验证见 test/geometry-check.js（需要真实多显示器）
     showWindow();
     await sleep(450);
-    assert.deepEqual(win.getSize(), [460, 680], `初始尺寸 ${win.getSize()}`);
+    assertSizeClose(win.getSize(), [460, 680], '初始尺寸');
 
     for (let round = 1; round <= 3; round += 1) {
       hideWindow();
       await sleep(200);
       showWindow();
       await sleep(400);
-      const size = win.getSize();
-      assert.deepEqual(size, [460, 680], `第 ${round} 轮显示后变成 ${size}`);
+      assertSizeClose(win.getSize(), [460, 680], `第 ${round} 轮显示后`);
     }
+  });
+
+  await check('收敛期内被 DPI 改小的窗口会拉回目标尺寸', async () => {
+    // 跨屏换 DPI 时 Windows 会异步把窗口改成缩小后的 DIP 尺寸，
+    // 这个变化不能被误判成「用户手动调整」而改写目标尺寸
+    showWindow();
+    await sleep(120);
+    win.setSize(307, 453); // 相当于 460x680 在 150% 屏上被换算后的结果
+    await sleep(700);
+    assertSizeClose(win.getSize(), [460, 680], '收敛后');
   });
 
   await check('手动调整的尺寸在显隐后保持', async () => {

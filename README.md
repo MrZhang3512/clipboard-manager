@@ -205,6 +205,17 @@ Both self-tests and the screenshot mode below use an **isolated data directory**
 they never touch your real data. When `CLIPSHELF_USER_DATA` is not set, they fall
 back to a temporary directory that is removed on exit.
 
+Multi-display geometry check — moves the window across every display and asserts the
+logical size stays 460×680 (useful on dual-screen setups with mixed scaling):
+
+```bash
+# Windows
+set CLIPSHELF_E2E=1 && set CLIPSHELF_E2E_FILE=geometry-check && npx electron .
+
+# macOS / Linux
+CLIPSHELF_E2E=1 CLIPSHELF_E2E_FILE=geometry-check npx electron .
+```
+
 ### Capturing screenshots
 
 ```bash

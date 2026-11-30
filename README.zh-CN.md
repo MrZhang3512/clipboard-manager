@@ -192,6 +192,17 @@ CLIPSHELF_E2E=1 CLIPSHELF_E2E_FILE=e2e-ui npx electron .
 以上自检和下面的截图模式都**只使用独立的数据目录**，不会碰你正在使用的真实数据；
 未指定 `CLIPSHELF_USER_DATA` 时会自动落到系统临时目录，退出时清理。
 
+多显示器几何自检（把窗口依次移到每块屏，确认逻辑尺寸保持 460×680，
+适合双屏 + 混合缩放的环境）：
+
+```bash
+# Windows
+set CLIPSHELF_E2E=1 && set CLIPSHELF_E2E_FILE=geometry-check && npx electron .
+
+# macOS / Linux
+CLIPSHELF_E2E=1 CLIPSHELF_E2E_FILE=geometry-check npx electron .
+```
+
 ### 截图
 
 ```bash
