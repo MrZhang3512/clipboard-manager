@@ -1,0 +1,229 @@
+'use strict';
+
+/**
+ * 界面自检（不读写系统剪贴板，可在此环境剪贴板被占用时运行）。
+ * 用法：CLIPSHELF_E2E=1 CLIPSHELF_E2E_FILE=e2e-ui npx electron .
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(fn, timeout = 4000, interval = 100) {
+  const deadline = Date.now() + timeout;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (err) {
+      lastError = err;
+    }
+    await sleep(interval);
+  }
+  throw lastError || new Error('等待超时');
+}
+
+const results = [];
+
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log(`  ✓ ${name}`);
+  } catch (err) {
+    results.push({ name, ok: false, error: err.message });
+    console.error(`  ✗ ${name}\n    ${err.message}`);
+  }
+}
+
+function textHash(text) {
+  return crypto.createHash('sha1').update(`text:${text}`, 'utf8').digest('hex');
+}
+
+function localKey(timestamp) {
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+async function run(ctx) {
+  const { store, win, showWindow } = ctx;
+  const root = path.resolve(__dirname, '..');
+  const stamp = Date.now().toString(36);
+  const js = (code) => win.webContents.executeJavaScript(code, true);
+
+  const now = Date.now();
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 5, 0, 0);
+  const yesterday = todayStart.getTime() - 24 * 60 * 60 * 1000;
+  const older = todayStart.getTime() - 5 * 24 * 60 * 60 * 1000;
+
+  // 直接写入三条不同日期的记录，绕开系统剪贴板
+  store.items = [
+    { id: 'ui-a', type: 'text', hash: textHash(`今天记录 ${stamp}`), text: `今天记录 ${stamp}`, pinned: false, createdAt: todayStart.getTime() },
+    { id: 'ui-b', type: 'text', hash: textHash(`昨天记录 ${stamp}`), text: `昨天记录 ${stamp}`, pinned: false, createdAt: yesterday },
+    { id: 'ui-c', type: 'text', hash: textHash(`更早记录 ${stamp}`), text: `更早记录 ${stamp}`, pinned: false, createdAt: older }
+  ].sort((a, b) => b.createdAt - a.createdAt);
+  store.dirty = true;
+  store.flush();
+
+  console.log('\nClipShelf UI E2E\n');
+
+  await check('列表按日期分组，日期头顺序与条数正确', async () => {
+    showWindow();
+    await waitFor(async () => (await js(`document.querySelectorAll('.item').length`)) === 3);
+    const labels = await js(
+      `[...document.querySelectorAll('.date-header .date-label')].map((n) => n.textContent)`
+    );
+    assert.deepEqual(labels, ['今天', '昨天', `${new Date(older).getMonth() + 1} 月 ${new Date(older).getDate()} 日`]);
+
+    const counts = await js(
+      `[...document.querySelectorAll('.date-header .date-count')].map((n) => n.textContent)`
+    );
+    assert.deepEqual(counts, ['1 条', '1 条', '1 条']);
+  });
+
+  await check('同一天的记录归入同一个日期头', async () => {
+    const second = {
+      id: 'ui-d',
+      type: 'text',
+      hash: textHash(`今天第二条 ${stamp}`),
+      text: `今天第二条 ${stamp}`,
+      pinned: false,
+      createdAt: todayStart.getTime() + 60 * 1000
+    };
+    store.items.unshift(second);
+    store.dirty = true;
+    store.flush();
+    win.webContents.send('items:changed');
+    await waitFor(async () => (await js(`document.querySelectorAll('.item').length`)) === 4);
+    const counts = await js(
+      `[...document.querySelectorAll('.date-header .date-count')].map((n) => n.textContent)`
+    );
+    assert.deepEqual(counts, ['2 条', '1 条', '1 条']);
+    // 最新的在同一天内排在最前
+    const firstText = await js(`document.querySelector('.item .preview').textContent`);
+    assert.equal(firstText, `今天第二条 ${stamp}`);
+  });
+
+  await check('history.json 按日期分组保存', async () => {
+    const saved = JSON.parse(fs.readFileSync(path.join(store.baseDir, 'history.json'), 'utf8'));
+    assert.equal(saved.version, 2);
+    const keys = [localKey(todayStart.getTime()), localKey(yesterday), localKey(older)];
+    assert.deepEqual(saved.days.map((day) => day.date), keys);
+    assert.equal(saved.days[0].items.length, 2);
+    assert.equal(saved.days[1].items.length, 1);
+    assert.ok(!('items' in saved), 'v2 格式不应再有顶层 items 数组');
+  });
+
+  await check('设置页提供「不限条数」选项', async () => {
+    await js(`document.getElementById('btn-settings').click()`);
+    await waitFor(async () => await js(`document.getElementById('settings-panel').classList.contains('is-open')`));
+    const options = await js(
+      `[...document.getElementById('max-items').options].map((o) => o.textContent)`
+    );
+    assert.ok(options.includes('不限条数'), `实际选项: ${JSON.stringify(options)}`);
+    assert.ok(options.some((label) => label.startsWith('2000')), `实际选项: ${JSON.stringify(options)}`);
+  });
+
+  await check('选择不限条数后保存并更新提示文案', async () => {
+    await js(`(() => {
+      const select = document.getElementById('max-items');
+      select.value = '0';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(() => store.getSettings().maxItems === 0);
+    const hint = await js(`document.getElementById('max-items-hint').textContent`);
+    assert.match(hint, /不限/);
+    assert.equal(await js(`document.getElementById('max-items').value`), '0');
+  });
+
+  await check('不限条数时不再按数量裁剪', async () => {
+    const before = store.getItems().length;
+    for (let i = 0; i < 40; i += 1) store.addText(`批量 ${stamp} ${i}`);
+    assert.equal(store.getItems().length, before + 40);
+    store.clearHistory();
+    win.webContents.send('items:changed');
+    await sleep(400);
+  });
+
+  await check('条目过多时限制渲染数量并提示搜索', async () => {
+    const before = store.getItems().length;
+    for (let i = 0; i < 320; i += 1) store.addText(`压测 ${stamp} ${i}`);
+    win.webContents.send('items:changed');
+    await waitFor(async () => (await js(`document.querySelectorAll('.item').length`)) === 300);
+    const more = await js(`(document.querySelector('.list-more') || {}).textContent || ''`);
+    assert.match(more, /还有 \d+ 条更早的记录/);
+    assert.ok(store.getItems().length > before + 300);
+
+    // 搜索能命中被渲染上限挡住的旧记录
+    await js(`(() => {
+      const input = document.getElementById('search');
+      input.value = '压测 ${stamp} 0';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(async () => (await js(`document.querySelectorAll('.item').length`)) > 0);
+    const found = await js(`[...document.querySelectorAll('.preview')].map((n) => n.textContent)`);
+    assert.ok(found.some((text) => text.includes(`压测 ${stamp} 0`)));
+    await js(`(() => {
+      const input = document.getElementById('search');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    store.clearHistory();
+    win.webContents.send('items:changed');
+    await sleep(300);
+  });
+
+  await check('两个清理操作的说明文字有明确区别', async () => {
+    const texts = await js(`(() => {
+      const items = [...document.querySelectorAll('.danger-item')];
+      return items.map((node) => ({
+        title: node.querySelector('.field-label').textContent,
+        desc: node.querySelector('.hint').textContent,
+        action: node.querySelector('button').textContent
+      }));
+    })()`);
+    assert.equal(texts.length, 2);
+    assert.match(texts[0].title, /清空历史记录/);
+    assert.match(texts[0].desc, /保留/);
+    assert.match(texts[1].title, /删除全部本地数据/);
+    assert.match(texts[1].desc, /设置/);
+    assert.notEqual(texts[0].desc, texts[1].desc);
+  });
+
+  await check('清空历史保留设置', async () => {
+    store.settings.maxItems = 0;
+    store.addText(`清空前 ${stamp}`);
+    await js(`window.clipshelf.clearHistory()`);
+    await sleep(400);
+    assert.equal(store.getItems().length, 0);
+    assert.equal(store.getSettings().maxItems, 0);
+  });
+
+  await check('删除全部本地数据会恢复默认设置', async () => {
+    const result = await js(`window.clipshelf.clearAllData()`);
+    assert.equal(result.ok, true);
+    assert.equal(result.settings.maxItems, 200);
+    assert.equal(result.settings.shortcut, 'Alt+Shift+V');
+    assert.equal(store.getItems().length, 0);
+  });
+
+  await check('设置项持久化到 settings.json', async () => {
+    await js(`window.clipshelf.updateSettings({ maxItems: 0 })`);
+    const saved = JSON.parse(fs.readFileSync(path.join(store.baseDir, 'settings.json'), 'utf8'));
+    assert.equal(saved.maxItems, 0);
+    await js(`window.clipshelf.updateSettings({ maxItems: 200 })`);
+  });
+
+  const failed = results.filter((entry) => !entry.ok);
+  console.log(`\n${results.length - failed.length} passed, ${failed.length} failed\n`);
+  return failed.length === 0;
+}
+
+module.exports = { run };

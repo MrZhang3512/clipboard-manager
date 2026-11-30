@@ -1,0 +1,16 @@
+node_modules/
+release/
+.tmp/
+*.log
+.DS_Store
+Thumbs.db
+.wolf
+
+# 本地环境与凭证（不要提交）
+.env
+.env.*
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
