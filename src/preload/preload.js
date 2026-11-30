@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('clipshelf', {
 
   hideWindow: () => ipcRenderer.send('window:hide'),
   setView: (view) => ipcRenderer.send('ui:view', view),
+  // 窗口固定在最上层（区别于 togglePin：那个是收藏条目）
+  toggleAlwaysOnTop: () => ipcRenderer.invoke('window:toggle-pin'),
 
   onShown: (callback) => subscribe('window:shown', callback),
   onItemsChanged: (callback) => subscribe('items:changed', callback),

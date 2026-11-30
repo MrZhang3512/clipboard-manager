@@ -213,6 +213,20 @@ body.platform-darwin .titlebar {
   transform: scale(0.94);
 }
 
+/* 固定在最上层：开启后保持高亮并轻微旋转，一眼能看出状态 */
+.pin-btn.is-pinned {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pin-btn.is-pinned svg {
+  transform: rotate(35deg);
+}
+
+.pin-btn svg {
+  transition: transform 160ms ease;
+}
+
 /* Windows 使用系统原生窗口按钮（titleBarOverlay），右侧留出空间 */
 body.platform-win32 .titlebar,
 body.platform-linux .titlebar {

@@ -17,7 +17,9 @@ const crypto = require('node:crypto');
 
 const DEFAULT_SETTINGS = Object.freeze({
   shortcut: 'Alt+Shift+V',
-  maxItems: 200
+  maxItems: 200,
+  // 窗口是否固定在所有窗口最上层
+  alwaysOnTop: false
 });
 
 const LIMITS = Object.freeze({
@@ -127,7 +129,9 @@ function sanitizeSettings(input) {
     maxItems = Math.min(LIMITS.maxItemsCeiling, Math.max(LIMITS.maxItemsFloor, maxItems));
   }
 
-  return { shortcut, maxItems };
+  const alwaysOnTop = Boolean(source.alwaysOnTop);
+
+  return { shortcut, maxItems, alwaysOnTop };
 }
 
 function isTimestamp(value) {

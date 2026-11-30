@@ -60,6 +60,7 @@ const els = {
   searchKbd: document.getElementById('search-kbd'),
   tabs: document.getElementById('tabs'),
   settingsBtn: document.getElementById('btn-settings'),
+  pinBtn: document.getElementById('btn-pin'),
 
   settingsPanel: document.getElementById('settings-panel'),
   backBtn: document.getElementById('btn-back'),
@@ -109,6 +110,7 @@ async function init() {
     state.settings = payload.settings;
     state.info = payload.info;
     renderSettings();
+    renderPinState();
     await refreshItems({ selectFirst: true });
   } catch (err) {
     console.error(err);
@@ -123,6 +125,7 @@ async function init() {
   api.onSettingsChanged((settings) => {
     state.settings = settings;
     renderSettings();
+    renderPinState();
   });
   api.onOpenSettings(() => {
     if (state.view !== 'settings') openSettings();
@@ -180,6 +183,8 @@ function bindEvents() {
     else openSettings();
   });
   els.backBtn.addEventListener('click', () => closeSettings());
+
+  els.pinBtn.addEventListener('click', () => toggleAlwaysOnTop());
 
   els.shortcutBtn.addEventListener('click', () => {
     if (state.recording) stopRecording();
@@ -676,6 +681,31 @@ async function refreshSettings() {
   } catch (err) {
     console.error(err);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 窗口固定在最上层                                                    */
+/* ------------------------------------------------------------------ */
+
+function renderPinState() {
+  if (!els.pinBtn) return;
+  const pinned = Boolean(state.settings && state.settings.alwaysOnTop);
+  els.pinBtn.classList.toggle('is-pinned', pinned);
+  els.pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+  const label = pinned ? '取消固定（当前在最上层）' : '固定在最上层';
+  els.pinBtn.title = label;
+  els.pinBtn.setAttribute('aria-label', label);
+}
+
+async function toggleAlwaysOnTop() {
+  const result = await api.toggleAlwaysOnTop();
+  if (!result || !result.ok) {
+    toast((result && result.error) || '无法切换窗口层级');
+    return;
+  }
+  if (state.settings) state.settings.alwaysOnTop = result.alwaysOnTop;
+  renderPinState();
+  toast(result.alwaysOnTop ? '已固定在最上层' : '已取消固定');
 }
 
 function renderSettings() {

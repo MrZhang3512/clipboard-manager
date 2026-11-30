@@ -180,6 +180,49 @@ async function run(ctx) {
     await sleep(300);
   });
 
+  await check('图钉按钮切换窗口固定在最上层', async () => {
+    showWindow();
+    await sleep(300);
+    // 初始应为未固定
+    assert.equal(await js(`document.getElementById('btn-pin').classList.contains('is-pinned')`), false);
+    assert.equal(win.isAlwaysOnTop(), false);
+
+    await js(`document.getElementById('btn-pin').click()`);
+    await waitFor(async () => (await js(`document.getElementById('btn-pin').classList.contains('is-pinned')`)) === true);
+    assert.equal(win.isAlwaysOnTop(), true);
+    assert.equal(store.getSettings().alwaysOnTop, true);
+    assert.equal(await js(`document.getElementById('btn-pin').getAttribute('aria-pressed')`), 'true');
+
+    // 状态持久化到 settings.json
+    const saved = JSON.parse(fs.readFileSync(path.join(store.baseDir, 'settings.json'), 'utf8'));
+    assert.equal(saved.alwaysOnTop, true);
+
+    // 再次点击取消
+    await js(`document.getElementById('btn-pin').click()`);
+    await waitFor(async () => (await js(`document.getElementById('btn-pin').classList.contains('is-pinned')`)) === false);
+    assert.equal(win.isAlwaysOnTop(), false);
+    assert.equal(store.getSettings().alwaysOnTop, false);
+  });
+
+  await check('固定状态下复制条目不隐藏窗口', async () => {
+    const item = store.addText(`固定复制测试 ${stamp}`);
+    win.webContents.send('items:changed');
+    await waitFor(async () => (await js(`document.querySelectorAll('.item').length`)) > 0);
+
+    await js(`window.clipshelf.toggleAlwaysOnTop()`);
+    await waitFor(() => win.isAlwaysOnTop());
+
+    await js(`window.clipshelf.copyItem(${JSON.stringify(item.id)})`);
+    await sleep(400);
+    assert.equal(win.isVisible(), true, '固定时复制后窗口应保持可见');
+
+    await js(`window.clipshelf.toggleAlwaysOnTop()`);
+    await waitFor(() => !win.isAlwaysOnTop());
+    store.deleteItem(item.id);
+    win.webContents.send('items:changed');
+    await sleep(200);
+  });
+
   await check('两个清理操作的说明文字有明确区别', async () => {
     const texts = await js(`(() => {
       const items = [...document.querySelectorAll('.danger-item')];

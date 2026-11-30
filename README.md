@@ -65,6 +65,8 @@ global shortcut, search through them, and paste with a single click.
 - **Keyboard-first**: `↑` `↓` to select, `Enter` to copy, `Delete` to remove, `Esc` to hide
 - Click any entry to copy it back and hide the window; the window also hides when it loses focus
 - **Lives in the tray** — closing the window keeps it running (right-click the tray icon to quit)
+- **Always on top** — click the pin button in the title bar to keep the window above
+  everything else while you paste; a pinned window never auto-hides on blur or after copying
 - **Two cleanup levels**: clear history but keep settings, or wipe all local data
 - Follows the system light / dark theme
 

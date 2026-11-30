@@ -278,6 +278,7 @@ function createWindow() {
     backgroundColor: colors.bg,
     maximizable: false,
     fullscreenable: false,
+    alwaysOnTop: store.getSettings().alwaysOnTop,
     title: APP_NAME,
     icon: path.join(ASSETS_DIR, 'icon.png'),
     autoHideMenuBar: true,
@@ -310,6 +311,8 @@ function createWindow() {
     if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
     if (!mainWindow.isVisible()) return;
     if (uiView === 'settings') return;
+    // 固定在最上层时不自动隐藏，否则「固定」就没意义了
+    if (isPinned()) return;
     // 由复制、Esc 等主动隐藏引起的失焦不算「点击外部」
     if (Date.now() - programmaticHideAt < 250) return;
     if (Date.now() < suppressHideUntil) return;
@@ -372,6 +375,34 @@ function hideWindow() {
   if (!mainWindow.isVisible()) return;
   programmaticHideAt = Date.now();
   mainWindow.hide();
+}
+
+/** 窗口当前是否固定在所有窗口之上 */
+function isPinned() {
+  return Boolean(store && store.getSettings().alwaysOnTop);
+}
+
+/**
+ * 应用「固定在最上层」并持久化。
+ * @returns {{ok: true, alwaysOnTop: boolean, settings: object} | {ok: false, error: string}}
+ */
+function setAlwaysOnTop(enabled) {
+  const pinned = Boolean(enabled);
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setAlwaysOnTop(pinned, 'floating');
+    }
+  } catch (err) {
+    return { ok: false, error: err.message || '无法设置窗口层级' };
+  }
+
+  try {
+    const settings = store.updateSettings({ alwaysOnTop: pinned });
+    broadcast('settings:changed', settings);
+    return { ok: true, alwaysOnTop: pinned, settings };
+  } catch (err) {
+    return { ok: false, error: err.message || '保存设置失败' };
+  }
 }
 
 function toggleWindow() {
@@ -459,6 +490,9 @@ async function confirmClear(mode) {
     const settings = store.resetAll();
     const result = registerAppShortcut(settings.shortcut, { restorePrevious: false });
     if (!result.ok) console.warn('[shortcut]', result.error);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setAlwaysOnTop(settings.alwaysOnTop, 'floating');
+    }
     broadcast('settings:changed', settings);
   } else {
     store.clearHistory();
@@ -697,6 +731,7 @@ function buildInfo() {
     dataDir: store.baseDir,
     shortcutActive: Boolean(activeShortcut),
     activeShortcut: activeShortcut || '',
+    alwaysOnTop: isPinned(),
     ...store.getStats()
   };
 }
@@ -733,7 +768,8 @@ function registerIpc() {
       }
       // 避免把自己写入的剪贴板当成新内容再次记录
       lastSignature = item.hash;
-      hideWindow();
+      // 固定在最上层时保留窗口，方便连续复制多条
+      if (!isPinned()) hideWindow();
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err.message || '复制失败' };
@@ -788,6 +824,9 @@ function registerIpc() {
           return { ok: false, error: result.error };
         }
       }
+      if (patch.alwaysOnTop !== undefined && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setAlwaysOnTop(settings.alwaysOnTop, 'floating');
+      }
       broadcast('settings:changed', settings);
       broadcastItemsChanged();
       return { ok: true, settings, info: buildInfo() };
@@ -795,6 +834,8 @@ function registerIpc() {
       return { ok: false, error: err.message || '保存设置失败' };
     }
   });
+
+  ipcMain.handle('window:toggle-pin', () => setAlwaysOnTop(!isPinned()));
 
   ipcMain.handle('app:open-data-folder', async () => {
     suppressHideUntil = Date.now() + 1200;
@@ -806,6 +847,10 @@ function registerIpc() {
   ipcMain.handle('app:clear-data', () => {
     const settings = store.resetAll();
     const result = registerAppShortcut(settings.shortcut, { restorePrevious: false });
+    // 重置后「固定在最上层」也回到默认关闭
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setAlwaysOnTop(settings.alwaysOnTop, 'floating');
+    }
     broadcast('settings:changed', settings);
     broadcastItemsChanged();
     return {

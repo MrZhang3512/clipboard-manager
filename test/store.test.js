@@ -409,6 +409,29 @@ test('文本总量超过上限时丢弃最旧的文本记录', () => {
   }
 });
 
+test('窗口固定设置：默认关闭、取布尔值、重置后恢复默认', () => {
+  assert.equal(DEFAULT_SETTINGS.alwaysOnTop, false);
+  assert.equal(sanitizeSettings({}).alwaysOnTop, false);
+  assert.equal(sanitizeSettings({ alwaysOnTop: true }).alwaysOnTop, true);
+  assert.equal(sanitizeSettings({ alwaysOnTop: 'yes' }).alwaysOnTop, true);
+  assert.equal(sanitizeSettings({ alwaysOnTop: 0 }).alwaysOnTop, false);
+
+  const { dir, store } = makeStore();
+  try {
+    store.updateSettings({ alwaysOnTop: true });
+    assert.equal(store.getSettings().alwaysOnTop, true);
+
+    const reopened = new Store(dir);
+    reopened.init();
+    assert.equal(reopened.getSettings().alwaysOnTop, true);
+
+    reopened.resetAll();
+    assert.equal(reopened.getSettings().alwaysOnTop, false);
+  } finally {
+    cleanup(dir);
+  }
+});
+
 test('哈希稳定且文本/图片哈希互不冲突', () => {
   assert.equal(Store.hashText('abc'), Store.hashText('abc'));
   assert.notEqual(Store.hashText('abc'), Store.hashText('abd'));
