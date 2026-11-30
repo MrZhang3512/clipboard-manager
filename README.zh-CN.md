@@ -81,7 +81,7 @@
 
 | 平台 | 安装包 | 状态 |
 | --- | --- | --- |
-| **Windows x64** | [ClipShelf-1.0.0-win-x64.exe](https://github.com/MrZhang3512/clipboard-manager/releases/download/v1.0.0/ClipShelf-1.0.0-win-x64.exe) | ✅ 已发布 |
+| **Windows x64** | [ClipShelf-1.1.0-win-x64.exe](https://github.com/MrZhang3512/clipboard-manager/releases/download/v1.1.0/ClipShelf-1.1.0-win-x64.exe) | ✅ 已发布 |
 | macOS（Apple Silicon / Intel） | — | 🚧 后续补充 |
 
 全部版本见 [Releases](https://github.com/MrZhang3512/clipboard-manager/releases)。
@@ -229,8 +229,8 @@ npm run dist:mac     # macOS 安装包（.dmg，需在 macOS 上执行）
 发布新版本：
 
 ```bash
-git tag -a v1.0.1 -m "ClipShelf v1.0.1"
-git push origin v1.0.1
+git tag -a v1.2.0 -m "ClipShelf v1.2.0"
+git push origin v1.2.0
 # 然后在 GitHub Releases 页面附上 release/ 下对应的安装包
 ```
 

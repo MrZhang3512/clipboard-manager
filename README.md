@@ -86,7 +86,7 @@ global shortcut, search through them, and paste with a single click.
 
 | Platform | Installer | Status |
 | --- | --- | --- |
-| **Windows x64** | [ClipShelf-1.0.0-win-x64.exe](https://github.com/MrZhang3512/clipboard-manager/releases/download/v1.0.0/ClipShelf-1.0.0-win-x64.exe) | ✅ Available |
+| **Windows x64** | [ClipShelf-1.1.0-win-x64.exe](https://github.com/MrZhang3512/clipboard-manager/releases/download/v1.1.0/ClipShelf-1.1.0-win-x64.exe) | ✅ Available |
 | macOS (Apple Silicon / Intel) | — | 🚧 Coming soon |
 
 All versions are listed under [Releases](https://github.com/MrZhang3512/clipboard-manager/releases).
@@ -243,8 +243,8 @@ Windows installer only on Windows.
 Publishing a release:
 
 ```bash
-git tag -a v1.0.1 -m "ClipShelf v1.0.1"
-git push origin v1.0.1
+git tag -a v1.2.0 -m "ClipShelf v1.2.0"
+git push origin v1.2.0
 # then attach the matching installer from release/ on the GitHub Releases page
 ```
 
