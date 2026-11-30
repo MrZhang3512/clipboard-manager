@@ -52,7 +52,7 @@ function localKey(timestamp) {
 }
 
 async function run(ctx) {
-  const { store, win, showWindow } = ctx;
+  const { store, win, showWindow, hideWindow } = ctx;
   const root = path.resolve(__dirname, '..');
   const stamp = Date.now().toString(36);
   const js = (code) => win.webContents.executeJavaScript(code, true);
@@ -178,6 +178,46 @@ async function run(ctx) {
     store.clearHistory();
     win.webContents.send('items:changed');
     await sleep(300);
+  });
+
+  await check('窗口逻辑尺寸固定为 460×680，多次显隐不漂移', async () => {
+    // 配合 --force-device-scale-factor 可在不同缩放比例下验证
+    showWindow();
+    await sleep(450);
+    assert.deepEqual(win.getSize(), [460, 680], `初始尺寸 ${win.getSize()}`);
+
+    for (let round = 1; round <= 3; round += 1) {
+      hideWindow();
+      await sleep(200);
+      showWindow();
+      await sleep(400);
+      const size = win.getSize();
+      assert.deepEqual(size, [460, 680], `第 ${round} 轮显示后变成 ${size}`);
+    }
+  });
+
+  await check('手动调整的尺寸在显隐后保持', async () => {
+    showWindow();
+    await sleep(300);
+    win.setSize(520, 720);
+    await sleep(400);
+    const set = win.getSize();
+
+    hideWindow();
+    await sleep(200);
+    showWindow();
+    await sleep(450);
+    const after = win.getSize();
+
+    // 缩放屏上 setSize 会有 1~2 DIP 的物理像素取整误差
+    assert.ok(
+      Math.abs(after[0] - set[0]) <= 2 && Math.abs(after[1] - set[1]) <= 2,
+      `调整到 ${set}，显隐后变成 ${after}`
+    );
+
+    // 恢复默认尺寸，避免影响后续用例
+    win.setSize(460, 680);
+    await sleep(400);
   });
 
   await check('图钉按钮切换窗口固定在最上层', async () => {

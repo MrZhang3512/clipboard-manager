@@ -45,6 +45,20 @@ let lastBlurHideAt = 0;
 let programmaticHideAt = 0;
 
 /* ------------------------------------------------------------------ */
+/* 窗口几何：跨屏 DPI 变化时保持逻辑尺寸不变                            */
+/* ------------------------------------------------------------------ */
+
+const WINDOW_SIZE = Object.freeze({ width: 460, height: 680 });
+
+// 用户期望的逻辑尺寸（DIP）。跨不同缩放的显示器时用它把窗口尺寸拉回来。
+let desiredSize = { ...WINDOW_SIZE };
+// 当前所在显示器的缩放比例，用于识别「尺寸变化是 DPI 引起的」还是「用户手动拖拽的」
+let currentScaleFactor = null;
+// 我们自己调用 setSize 时置位，避免把自己触发的变化误当成用户调整
+let applyingGeometry = false;
+let geometryTimer = null;
+
+/* ------------------------------------------------------------------ */
 /* 自定义图片协议 clipimg://local/<hash>.png                            */
 /* ------------------------------------------------------------------ */
 
@@ -147,6 +161,16 @@ function bootstrap() {
   protocol.handle('clipimg', handleImageRequest);
 
   nativeTheme.on('updated', syncTheme);
+
+  // 插拔显示器、修改系统缩放比例后重新校正窗口尺寸与位置
+  const onDisplaysChanged = () => {
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible()) return;
+    positionWindow();
+  };
+  screen.on('display-metrics-changed', onDisplaysChanged);
+  screen.on('display-added', onDisplaysChanged);
+  screen.on('display-removed', onDisplaysChanged);
 
   registerIpc();
   buildApplicationMenu();
@@ -295,6 +319,34 @@ function createWindow() {
   if (!isMac) mainWindow.setMenuBarVisibility(false);
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
+  // 以创建窗口时所在的显示器为基准，之后靠比例变化判断是否跨屏
+  try {
+    currentScaleFactor = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).scaleFactor;
+  } catch {
+    currentScaleFactor = null;
+  }
+
+  // 跨屏（或系统缩放改变）导致的尺寸变化：恢复逻辑尺寸，而不是当成用户调整
+  mainWindow.on('resize', () => {
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+    if (applyingGeometry) return;
+
+    if (syncScaleFactor()) {
+      applyDesiredSize();
+      return;
+    }
+
+    const size = mainWindow.getSize();
+    // 缩放取整产生的 1~2 DIP 误差：纠正回目标尺寸，但不记成用户调整
+    if (sameSize({ width: size[0], height: size[1] }, desiredSize)) {
+      applyDesiredSize();
+      return;
+    }
+
+    // 同屏内用户手动调整尺寸：记住它，换屏时按这个逻辑尺寸恢复
+    desiredSize = { width: size[0], height: size[1] };
+  });
+
   mainWindow.once('ready-to-show', () => {
     if (hasShownWindow) return;
     hasShownWindow = true;
@@ -348,18 +400,78 @@ function syncTheme() {
 }
 
 function positionWindow() {
-  if (!mainWindow) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   try {
     const cursor = screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(cursor);
+
+    syncScaleFactor(display);
+
     const area = display.workArea;
-    const [width, height] = mainWindow.getSize();
+    const width = desiredSize.width;
+    const height = desiredSize.height;
     const x = Math.round(area.x + (area.width - width) / 2);
     const y = Math.round(area.y + Math.max(24, (area.height - height) * 0.2));
+
+    // 先移动到目标显示器（DPI 变化随移动生效），再按 DIP 校正尺寸
     mainWindow.setPosition(x, y);
+    applyDesiredSize();
   } catch {
     /* 定位失败时保留当前位置 */
   }
+}
+
+/** 窗口所在的显示器 */
+function displayForWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  try {
+    return screen.getDisplayMatching(mainWindow.getBounds());
+  } catch {
+    return null;
+  }
+}
+
+/** 记录当前缩放比例；返回 true 表示比例发生了变化 */
+function syncScaleFactor(display) {
+  const target = display || displayForWindow();
+  if (!target) return false;
+  if (currentScaleFactor === null) {
+    currentScaleFactor = target.scaleFactor;
+    return false;
+  }
+  if (target.scaleFactor === currentScaleFactor) return false;
+  currentScaleFactor = target.scaleFactor;
+  return true;
+}
+
+/**
+ * 把窗口尺寸恢复成期望的逻辑尺寸。
+ *
+ * Windows 跨不同缩放比例的显示器时保留物理像素尺寸，导致 DIP 尺寸变化
+ * （例如 100% 屏上的 460px 到 150% 屏变成 307px），这里按 DIP 重新设置。
+ */
+function applyDesiredSize() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+
+  applyingGeometry = true;
+  // 缩放屏上 setSize 可能被物理像素取整，调用两次才稳定（460 → 462 → 460）
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const [width, height] = mainWindow.getSize();
+    if (width === desiredSize.width && height === desiredSize.height) break;
+    mainWindow.setSize(desiredSize.width, desiredSize.height, false);
+  }
+
+  // setSize 在跨 DPI 时可能异步再触发一次 resize，留一小段窗口期忽略它
+  if (geometryTimer) clearTimeout(geometryTimer);
+  geometryTimer = setTimeout(() => {
+    applyingGeometry = false;
+    geometryTimer = null;
+  }, 150);
+}
+
+/** 缩放取整会带来 1~2 DIP 的误差，不算用户手动调整 */
+function sameSize(a, b) {
+  return Math.abs(a.width - b.width) <= 2 && Math.abs(a.height - b.height) <= 2;
 }
 
 function showWindow() {
@@ -368,6 +480,14 @@ function showWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+
+  // 隐藏状态下定位时 Windows 可能延迟应用 DPI 变化，显示后再校正一次
+  setTimeout(() => {
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible()) return;
+    syncScaleFactor();
+    applyDesiredSize();
+  }, 60);
 }
 
 function hideWindow() {
