@@ -9,8 +9,13 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/MrZhang3512/clipboard-manager/releases/latest"><img src="https://img.shields.io/badge/download-Windows%20x64-6d5ce7?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" /></a>
+  <img src="https://img.shields.io/badge/macOS-%E5%90%8E%E7%BB%AD%E8%A1%A5%E5%85%85-lightgrey?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 版本后续补充" />
+</p>
+
+<p align="center">
   <a href="#功能">功能</a> ·
-  <a href="#快速开始">快速开始</a> ·
+  <a href="#下载安装">下载安装</a> ·
   <a href="#数据与隐私">数据与隐私</a> ·
   <a href="#开发">开发</a> ·
   <a href="#打包">打包</a>
@@ -67,29 +72,24 @@
 | `Esc` | 清空搜索，或隐藏窗口 |
 | `Ctrl/⌘ + ,` | 打开设置 |
 
-## 快速开始
+## 下载安装
 
-### 安装包
+| 平台 | 安装包 | 状态 |
+| --- | --- | --- |
+| **Windows x64** | [ClipShelf-1.0.0-win-x64.exe](https://github.com/MrZhang3512/clipboard-manager/releases/download/v1.0.0/ClipShelf-1.0.0-win-x64.exe) | ✅ 已发布 |
+| macOS（Apple Silicon / Intel） | — | 🚧 后续补充 |
 
-从 **Releases** 页面下载对应平台的安装包：
+全部版本见 [Releases](https://github.com/MrZhang3512/clipboard-manager/releases)。
 
-- Windows：`ClipShelf-<版本>-win-x64.exe`
-- macOS：`ClipShelf-<版本>-mac-arm64.dmg` / `ClipShelf-<版本>-mac-x64.dmg`
-
-安装包未做代码签名。Windows 若提示「已保护你的电脑」，点「更多信息 → 仍要运行」；
-macOS 首次打开若被拦截，可在「系统设置 → 隐私与安全性」中允许，或执行：
-
-```bash
-xattr -dr com.apple.quarantine /Applications/ClipShelf.app
-```
+安装包未做代码签名。Windows 若提示「已保护你的电脑」，点「更多信息 → 仍要运行」即可。
 
 ### 从源码运行
 
 需要 Node.js 18+。
 
 ```bash
-git clone <仓库地址> clipshelf
-cd clipshelf
+git clone https://github.com/MrZhang3512/clipboard-manager.git
+cd clipboard-manager
 npm install
 npm start
 ```
@@ -209,6 +209,14 @@ npm run dist:mac     # macOS 安装包（.dmg，需在 macOS 上执行）
 ```
 
 产物输出到 `release/`。`dmg` 只能在 macOS 上构建，Windows 安装包需在 Windows 上构建。
+
+发布新版本：
+
+```bash
+git tag -a v1.0.1 -m "ClipShelf v1.0.1"
+git push origin v1.0.1
+# 然后在 GitHub Releases 页面附上 release/ 下对应的安装包
+```
 
 ## 技术说明
 
